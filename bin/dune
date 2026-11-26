@@ -1,0 +1,4 @@
+(executable
+ (public_name aisreader)
+ (name main)
+ (libraries aisreader nmea unix))
