@@ -16,8 +16,16 @@ let ship_type_to_emoji st =
   | Ais.Pleasure_craft -> "🛥️"
   | Ais.Dredging_or_underwater_ops -> "🤿"
   | Ais.Tug | Ais.Pilot_vessel -> "🧑‍✈️"
+  | Ais.Not_available -> " "
   | _ -> Printf.sprintf "%d" (Ais.ship_and_cargo_classification_to_enum st)
 
+let navigation_status_to_emoji ns =
+  match ns with
+  | Ais.Under_way_using_engine -> "💨"
+  | Ais.Aground -> "🗻"
+  | Ais.Under_way_sailing -> "⛵︎"
+  | Ais.At_anchor -> "⚓️"
+  | _ -> Printf.sprintf "%d" (Ais.navigation_status_to_enum ns)
 
 let resolve_name table id =
   match List.assoc_opt id table with
@@ -57,6 +65,17 @@ let pp_ais (msgs : Sentence.vdm list) table =
             let table = (ais.mmsi, msg) :: table in
             Printf.sprintf "related data: %s (%s) - %s" msg.ship_name (Ais.show_ship_and_cargo_classification msg.ship_type) msg.destination, [], table
         )
+        | Ais.Standard_class_b_CS_position_report msg -> (
+          "class b cd position: " ^ (
+          Printf.sprintf " %s - %s%s"
+            (Coord.to_string (Option.get msg.location))
+            (match msg.speed_over_ground with
+              | None -> ""
+              | Some x -> Printf.sprintf "%.1f NM" x
+            )
+            (match msg.true_heading with None -> "" | Some x -> Printf.sprintf ", %d˚" x)
+          ), [], table
+        )
         | Ais.Standard_SAR_aircraft_position_report msg -> (
           Printf.sprintf " %s - %s %s%s"
           (Coord.to_string (Option.get msg.location))
@@ -70,6 +89,29 @@ let pp_ais (msgs : Sentence.vdm list) table =
           )
           (match msg.course_over_ground with None -> "" | Some x -> Printf.sprintf ", %f˚" x)
           , [], table
+        )
+        | Ais.Aid_to_navigation_report msg -> (
+          "aid to navitation: " ^ (
+            Printf.sprintf "%s - %s %s" (Coord.to_string (Option.get msg.location)) msg.name (Ais.show_aid_type msg.aid_type)
+          ), [], table
+        )
+        | Ais.Interrogation msg -> (
+          Printf.sprintf "interrogation of %s" (resolve_name table msg.first_interrogated_mmsi), [], table
+        )
+        | Ais.Static_data_report msg -> (
+          match msg with
+          | Part_a name -> (
+            Printf.sprintf "static data report: %s" name, [], table
+          )
+          | Part_b msg -> (
+            Printf.sprintf "static data report: %s - %s" (Ais.show_ship_and_cargo_classification msg.ship_type) msg.vendor_id, [], table
+          )
+          | Part_b_aux msg -> (
+            Printf.sprintf "static data report for aux: %s - parent %s" (Ais.show_ship_and_cargo_classification msg.ship_type) (resolve_name table msg.mothership_mmsi), [], table
+          )
+          | Unknown x -> (
+            Printf.sprintf "unknown static data report type %d" x, [], table
+          )
         )
         | Ais.Unprocessed mt  -> red (Printf.sprintf "%s" (Ais.show_message_type mt)), [], table
         )
