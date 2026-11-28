@@ -1,4 +1,8 @@
+module Chan = Domainslib.Chan
+
 open Nmea
+
+type 'a message = State of 'a | Quit
 
 let red s = Printf.sprintf "\027[31m%s\027[0m" s
 let bold s = Printf.sprintf "\027[1m%s\027[0m" s
@@ -217,7 +221,7 @@ let render state =
   Printf.printf "\x1b[J";
   flush stdout
 
-let rec loop acc state =
+let rec reader_loop result_q acc state =
   match input_line stdin with
   | line ->
     let line = String.trim line in
@@ -230,10 +234,26 @@ let rec loop acc state =
     )
     | None -> Printf.printf "Ingen %s\n%!" line; [], state;
     in
-    render updated_state;
-    loop acc updated_state
+    Chan.send result_q (State updated_state);
+    reader_loop result_q acc updated_state
   | exception End_of_file -> ()
 
 
+let reader result_q =
+    reader_loop result_q [] []
+
+let rec main_loop result_q =
+  match Chan.recv result_q with
+  | Quit -> ()
+  | State state -> (
+    render state;
+    main_loop result_q
+  )
+
 let () =
-    loop [] []
+  let output_q = Chan.make_unbounded () in
+  let reader_domain = Domain.spawn(fun _ -> reader output_q) in
+
+  main_loop output_q;
+
+  Domain.join reader_domain
