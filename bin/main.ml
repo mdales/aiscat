@@ -1,13 +1,13 @@
-module Chan = Domainslib.Chan
-
 open Nmea
+open Claudius
+open Claudius_sdl
 
-type 'a message = State of 'a | Quit
+module Proj = Proj_c
 
 let red s = Printf.sprintf "\027[31m%s\027[0m" s
 let bold s = Printf.sprintf "\027[1m%s\027[0m" s
 
-type entity = {
+type entity_t = {
   mmsi: int;
   name: string option;
   symbol: string option;
@@ -17,6 +17,8 @@ type entity = {
   altitude: int option;
   last_seen: float;
 }
+
+let shared_state: entity_t list Atomic.t = Atomic.make []
 
 let ship_type_to_emoji st =
   match st with
@@ -221,7 +223,7 @@ let render state =
   Printf.printf "\x1b[J";
   flush stdout
 
-let rec reader_loop result_q acc state =
+let rec reader_loop acc state =
   match input_line stdin with
   | line ->
     let line = String.trim line in
@@ -234,26 +236,75 @@ let rec reader_loop result_q acc state =
     )
     | None -> Printf.printf "Ingen %s\n%!" line; [], state;
     in
-    Chan.send result_q (State updated_state);
-    reader_loop result_q acc updated_state
+
+    Atomic.set shared_state (List.map (fun (_, x) -> x) updated_state);
+
+    reader_loop acc updated_state
   | exception End_of_file -> ()
 
 
-let reader result_q =
-    reader_loop result_q [] []
+let reader _ =
+    reader_loop [] []
 
-let rec main_loop result_q =
-  match Chan.recv result_q with
-  | Quit -> ()
-  | State state -> (
-    render state;
-    main_loop result_q
-  )
+(* ----- *)
+
+let crs = Proj.Transformation.of_string ~src:"EPSG:4326" "EPSG:27700"
+    |> Proj.Transformation.normalize_for_visualization
+
+
+let wgs84_to_bng (lng, lat) =
+    let src_coord = Proj.Coord.make ~x:lng ~y:lat ~z:0. ~t:0. in
+    let tgt_coord = Proj.Transformation.transform crs src_coord in
+    ( (Proj.Coord.x tgt_coord),  (Proj.Coord.y tgt_coord))
+
+
+let min_x, min_y = wgs84_to_bng (-3.77, 53.19)
+let max_x, max_y = wgs84_to_bng (-2.90, 53.71)
+let width = max_x -. min_x
+let height = max_y -. min_y
+
+
+let wgs84_project s (x, y) =
+    let screen_width, screen_height = Screen.dimensions s in
+    let f_screen_width = float_of_int screen_width
+    and f_screen_height = float_of_int screen_height in
+
+    let x, y = wgs84_to_bng (x, y) in
+    let px = int_of_float (((x -. min_x) *. f_screen_width) /. width) in
+    let py = int_of_float ((y -. min_y) *. f_screen_height /. height) in
+    px, (screen_height - py)
+
+let tick t s _ _ =
+  let fb = Framebuffer.init (Screen.dimensions s) (fun _ _ -> 7) in
+  let state = Atomic.get shared_state in
+  let primatives = List.filter_map (fun entity ->
+    match entity.location with
+    | None -> None
+    | Some loc -> (
+      let lat_val, lat_dir = Coord.lat loc
+      and lng_val, lng_dir = Coord.lng loc in
+      let lat = match lat_dir with
+      | N -> lat_val
+      | S -> lat_val *. -1.0
+      in
+      let lng = match lng_dir with
+      | E -> lng_val
+      | W -> lng_val *. -1.0
+      in
+      let wgs84  = lng, lat in
+      let x, y = wgs84_project s wgs84 in
+      Some (Primitives.FilledCircle ({x;y}, 3.0, 0))
+    )
+  ) state in
+  Framebuffer.render fb primatives;
+  fb
+
 
 let () =
-  let output_q = Chan.make_unbounded () in
-  let reader_domain = Domain.spawn(fun _ -> reader output_q) in
+  let reader_domain = Domain.spawn(fun _ -> reader ()) in
 
-  main_loop output_q;
+  Palette.generate_mac_palette ()  |>
+  Screen.create ~scale:1 "Blah" (800, 480) |>
+  Base.run tick;
 
   Domain.join reader_domain
