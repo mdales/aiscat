@@ -184,6 +184,7 @@ let pp_ais (msgs : Sentence.vdm list) init_state =
             Printf.sprintf "static data report for aux: %s - parent %s" (Ais.show_ship_and_cargo_classification msg.ship_type) (resolve_name state msg.mothership_mmsi)
           )
           | Unknown x -> (
+            (* Printf.printf "unknown static data report type %d\n%!" x; *)
             Printf.sprintf "unknown static data report type %d" x
           ) in
           str, [], Some updated_record
