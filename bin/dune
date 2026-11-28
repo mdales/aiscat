@@ -1,4 +1,4 @@
 (executable
  (public_name aisreader)
  (name main)
- (libraries aisreader nmea unix claudius_sdl proj_c))
+ (libraries aisreader nmea unix yojson claudius_sdl proj_c))
