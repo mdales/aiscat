@@ -1,14 +1,19 @@
 open Claudius
 open Claudius_sdl
 
-module Proj = Proj_c
+let base_station_names = [
+    (2320813, "Mostyn");
+    (2320822, "Trelawnyd");
+    (2320834, "Seaforth");
+    (2320772, "Crosby");
+]
 
 let shared_state: Aisreader.Ais.entity_t list Atomic.t = Atomic.make []
 
 let render_entity (entity: Aisreader.Ais.entity_t) =
   Printf.printf "%s " (match entity.symbol with None -> "?" | Some x -> x);
   Printf.printf "%s: " (match entity.name with None -> Int.to_string entity.mmsi | Some x -> x);
-  Printf.printf "%s" (match entity.location with None -> "" | Some x -> Nmea.Coord.to_string x);
+  Printf.printf "%s" (match entity.locations with [] -> "" | x :: _ -> Nmea.Coord.to_string x);
   Printf.printf "\x1b[K\n"
 
 let render state =
@@ -27,7 +32,7 @@ let rec reader_loop acc state =
     let acc, updated_state = match Nmea.Parse.parse_opt line with
     | Some msg -> (
         match msg with
-        | VDM msg -> Aisreader.Ais.process_ais (List.rev (msg :: (List.rev acc))) state
+        | VDM msg -> Aisreader.Ais.process_ais ~base_station_names (List.rev (msg :: (List.rev acc))) state
         | _ -> Printf.printf "not AIS\n%!"; [], state
     )
     | None -> Printf.printf "Ingen %s\n%!" line; [], state;
@@ -66,41 +71,14 @@ let linear_palette =
 let indexed_palette_lookup =
     List.mapi (fun i (x, _) -> (x, i)) raw_palette
 
-let crs = Proj.Transformation.of_string ~src:"EPSG:4326" "EPSG:27700"
-    |> Proj.Transformation.normalize_for_visualization
+let viewports = [
+  Viewport.v (-3.6, 53.21) (-2.93, 53.65); (* main overview *)
+  Viewport.v (-3.08, 53.37) (-2.96, 53.47); (* mersey *)
+  Viewport.v (-3.28, 53.3) (-3.16, 53.4) (* mostyn *)
+]
 
-
-let wgs84_to_bng (lng, lat) =
-    let src_coord = Proj.Coord.make ~x:lng ~y:lat ~z:0. ~t:0. in
-    let tgt_coord = Proj.Transformation.transform crs src_coord in
-    ( (Proj.Coord.x tgt_coord),  (Proj.Coord.y tgt_coord))
-
-
-let min_x, min_y = wgs84_to_bng (-3.77, 53.19)
-let max_x, max_y = wgs84_to_bng (-2.90, 53.71)
-let width = max_x -. min_x
-let height = max_y -. min_y
-
-
-let wgs84_project s (x, y) =
-    let screen_width, screen_height = Screen.dimensions s in
-    let f_screen_width = float_of_int screen_width
-    and f_screen_height = float_of_int screen_height in
-
-    let x, y = wgs84_to_bng (x, y) in
-    let px = int_of_float (((x -. min_x) *. f_screen_width) /. width) in
-    let py = int_of_float ((y -. min_y) *. f_screen_height /. height) in
-    px, (screen_height - py)
-
-let bng_project s (x, y) =
-    let screen_width, screen_height = Screen.dimensions s in
-    let f_screen_width = float_of_int screen_width
-    and f_screen_height = float_of_int screen_height in
-
-    let px = int_of_float (((x -. min_x) *. f_screen_width) /. width) in
-    let py = int_of_float ((y -. min_y) *. f_screen_height /. height) in
-    px, (screen_height - py)
-
+let viewport_index = ref 0
+let viewport = List.nth viewports !viewport_index
 
 let point_to_primative project s col (coord : Feature.coord) =
     let x, y = project s (coord.longitude, coord.latitude) in
@@ -166,6 +144,34 @@ let feature_to_primative ?(filled=false) project s acol feat =
     | Feature.MultiPolygon clll -> multipolygon_to_primative ~filled project s col clll
     | _ -> None
 
+let coord_to_point s loc =
+  let lat_val, lat_dir = Nmea.Coord.lat loc
+  and lng_val, lng_dir = Nmea.Coord.lng loc in
+  let lat = match lat_dir with
+  | N -> lat_val
+  | S -> lat_val *. -1.0
+  in
+  let lng = match lng_dir with
+  | E -> lng_val
+  | W -> lng_val *. -1.0
+  in
+  let wgs84  = lng, lat in
+  Viewport.wgs84_project viewport s wgs84
+
+
+let ship_type_to_col symbol =
+  match symbol with
+    | None -> 7
+    | Some s -> (match s with
+      | "🛢️" -> 0
+      | "️️⛴️" -> 1
+      | "📦" -> 2
+      | "⛵️" -> 3
+      | "🚤" -> 4
+      | "🛟" -> 5
+      | "🧑‍✈️" -> 6
+      | _ -> 7
+    )
 
 let tick map t s _ _ =
   let fb = Framebuffer.init (Screen.dimensions s) (fun _ _ -> 7) in
@@ -177,23 +183,33 @@ let tick map t s _ _ =
   let pmax = (Palette.size p) - 1 in
 
   let state = Atomic.get shared_state in
-  let primatives = List.filter_map (fun (entity: Aisreader.Ais.entity_t) ->
-    match entity.location with
-    | None -> None
-    | Some loc -> (
-      let lat_val, lat_dir = Nmea.Coord.lat loc
-      and lng_val, lng_dir = Nmea.Coord.lng loc in
-      let lat = match lat_dir with
-      | N -> lat_val
-      | S -> lat_val *. -1.0
+  let primatives = List.concat_map (fun (entity: Aisreader.Ais.entity_t) ->
+    let col = (pmax - 1) - (ship_type_to_col entity.symbol) in
+    match entity.locations with
+    | [] -> []
+    | loc :: tl -> (
+      let x, y = coord_to_point s loc in
+      let ent = [ (Primitives.FilledCircle ({x;y}, 3.0, col))] in
+      let name = match entity.name with
+      | None -> []
+      | Some n -> [Primitives.String (
+        {x=x+5;y=y-5},
+        (Screen.font s),
+        n,
+        pmax)
+      ]
       in
-      let lng = match lng_dir with
-      | E -> lng_val
-      | W -> lng_val *. -1.0
+      let rec render_tail (ax, ay) rem =
+        match rem with
+        | [] -> []
+        | hd :: tl -> (
+          let bx, by = coord_to_point s hd in
+          let p = Primitives.Line ({x=ax; y=ay}, {x=bx; y=by}, col) in
+          p :: (render_tail (bx, by) tl)
+        )
       in
-      let wgs84  = lng, lat in
-      let x, y = wgs84_project s wgs84 in
-      Some (Primitives.FilledCircle ({x;y}, 3.0, pmax))
+      let tail = render_tail (x, y) tl in
+      ent @ name @ tail
     )
   ) state in
   Framebuffer.render fb primatives;
@@ -203,16 +219,18 @@ let tick map t s _ _ =
 let () =
   let reader_domain = Domain.spawn(fun _ -> reader ()) in
 
-
-  (* let pal = Palette.of_list (linear_palette @ [0xDDDDDD;0xFF0000]) in *)
+  (* let pal = Palette.of_list (linear_palette @ [0x000000]) in *)
+  let boat_palette = Palette.to_list (Palette.generate_plasma_palette 8) in
   let pal = Palette.of_list (
-    (List.rev (Palette.to_list (Palette.generate_mono_palette 16))) @ [0xDDDDDD;0xFF0000]) in
+    (List.rev (Palette.to_list (Palette.generate_mono_palette 16))) @ boat_palette @[0x00]) in
   let s = Screen.create ~scale:1 "Blah" (800, 480) pal in
 
   let data = Geojson.of_file "liverpool_bay_map.geojson" in
-  let border = List.filter_map (feature_to_primative ~filled:true wgs84_project s 8) (Geojson.features data) |> List.concat in
+  let borders = List.filter_map (feature_to_primative ~filled:true (Viewport.wgs84_project viewport) s 8) (Geojson.features data) |> List.concat in
+  let data = Geojson.of_file "liverpool_bay_wind.geojson" in
+  let windframs = List.filter_map (feature_to_primative ~filled:false (Viewport.wgs84_project viewport) s 8) (Geojson.features data) |> List.concat in
 
 
-  Base.run (tick border) s;
+  Base.run (tick (borders @ windframs)) s;
 
   Domain.join reader_domain

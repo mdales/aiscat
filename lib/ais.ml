@@ -4,7 +4,7 @@ type entity_t = {
   mmsi: int;
   name: string option;
   symbol: string option;
-  location: Coord.t option;
+  locations: Coord.t list;
   speed: float option;
   heading: float option;
   altitude: int option;
@@ -63,9 +63,13 @@ let position_message (msg : Ais.position_report) =
     (match msg.true_heading with None -> "" | Some x -> Printf.sprintf ", %d˚" x)
 
 let position_message_to_entity existing (msg : Ais.position_report) =
+    let locations = match msg.location with
+    | Some x -> x :: existing.locations
+    | None -> existing.locations
+    in
   {
     existing with
-    location = msg.location;
+    locations;
     speed = msg.speed_over_ground;
     heading = msg.course_over_ground;
   }
@@ -81,32 +85,46 @@ let related_data_to_entity existing (msg : Ais.static_and_voyage_related_data) =
     symbol;
   }
 
-let base_station_to_entity existing (msg : Ais.base_station_report) =
+let base_station_to_entity fixed_names existing (msg : Ais.base_station_report) =
+    let locations = match msg.location with
+    | None -> existing.locations
+    | Some x -> [x]
+    in
+    let name = match (List.assoc_opt existing.mmsi fixed_names) with
+        | None -> Int.to_string existing.mmsi
+        | Some x -> x
+    in
   {
     existing with
-    name=Some (Printf.sprintf "%d" existing.mmsi);
+    name=Some name;
     symbol=Some "🗼";
-    location=msg.location;
-    speed=None;
-    heading=None;
+    locations;
   }
 
 let sar_aircraft_to_entity existing (msg : Ais.standard_sar_aircraft_position_report) =
+    let locations = match msg.location with
+    | Some x -> x :: existing.locations
+    | None -> existing.locations
+    in
   {
     existing with
     symbol=Some "✈️";
-    location=msg.location;
+    locations;
     speed=msg.speed_over_ground;
     heading=msg.course_over_ground;
     altitude=msg.altitude;
   }
 
 let aid_to_nav_to_entity existing (msg : Ais.aid_to_navigation_report) =
+    let locations = match msg.location with
+    | Some x -> x :: existing.locations
+    | None -> existing.locations
+    in
   {
     existing with
     name=Some msg.name;
     symbol=Some "🕯️";
-    location=msg.location;
+    locations;
     speed=None;
     heading=None;
   }
@@ -118,7 +136,7 @@ let static_data_report_to_entity existing (msg: Ais.static_data_report) =
   | Part_b_aux msg -> {existing with symbol=Some (ship_type_to_emoji msg.ship_type)}
   | _ -> existing
 
-let process_ais (msgs : Sentence.vdm list) init_state =
+let process_ais ?(base_station_names=[]) (msgs : Sentence.vdm list) init_state =
     try (
         let ais = Ais.of_sentences msgs in
 
@@ -128,7 +146,7 @@ let process_ais (msgs : Sentence.vdm list) init_state =
             mmsi=ais.mmsi;
             name=None;
             symbol=None;
-            location=None;
+            locations=[];
             speed=None;
             heading=None;
             altitude=None;
@@ -154,7 +172,7 @@ let process_ais (msgs : Sentence.vdm list) init_state =
           [], Some updated_record
         )
         | Ais.Base_station_report msg -> (
-            let updated_record = base_station_to_entity record msg in
+            let updated_record = base_station_to_entity base_station_names record msg in
             [], Some updated_record
         )
         | Ais.Static_and_voyage_related_data msg -> (
@@ -162,9 +180,13 @@ let process_ais (msgs : Sentence.vdm list) init_state =
           [], Some updated_record
         )
         | Ais.Standard_class_b_CS_position_report msg -> (
+            let locations = match msg.location with
+            | Some x -> x :: record.locations
+            | None -> record.locations
+            in
           [], Some {
             record with
-            location = msg.location;
+            locations;
             speed = msg.speed_over_ground;
             heading = msg.course_over_ground;
           }
