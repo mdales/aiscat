@@ -65,14 +65,23 @@ let raw_palette : (string * int) list = [
   "water",       0x4B8BBE;
 ]
 
+let preview_palette : (string * int) list = [
+    ("black",  0x000000);
+    ("white",  0xFFFFFF);
+    ("red",    0xa02020);
+    ("yellow", 0xf0e050);
+    ("green",  0x608050);
+    ("blue",   0x5080b8);
+]
+
 let linear_palette =
-    List.map (fun (_, x) -> x ) raw_palette
+    List.map (fun (_, x) -> x ) preview_palette
 
 let indexed_palette_lookup =
     List.mapi (fun i (x, _) -> (x, i)) raw_palette
 
 let viewports = [
-  Viewport.v (-3.6, 53.21) (-2.93, 53.65); (* main overview *)
+  Viewport.v (-3.6, 53.26) (-2.93, 53.65); (* main overview *)
   Viewport.v (-3.08, 53.37) (-2.96, 53.47); (* mersey *)
   Viewport.v (-3.28, 53.3) (-3.16, 53.4) (* mostyn *)
 ]
@@ -163,19 +172,18 @@ let ship_type_to_col symbol =
   match symbol with
     | None -> 7
     | Some s -> (match s with
-      | "🛢️" -> 0
-      | "️️⛴️" -> 1
-      | "📦" -> 2
+      | "🛢️" -> 3
+      | "️️⛴️" -> 3
+      | "📦" -> 3
       | "⛵️" -> 3
-      | "🚤" -> 4
-      | "🛟" -> 5
-      | "🧑‍✈️" -> 6
-      | _ -> 7
+      | "🚤" -> 3
+      | "🛟" -> 3
+      | "🧑‍✈️" -> 3
+      | _ -> 2
     )
 
 let tick map t s _ _ =
-  let fb = Framebuffer.init (Screen.dimensions s) (fun _ _ -> 7) in
-
+  let fb = Framebuffer.init (Screen.dimensions s) (fun _ _ -> 5) in
 
   Framebuffer.render fb map;
 
@@ -189,15 +197,25 @@ let tick map t s _ _ =
     | [] -> []
     | loc :: tl -> (
       let x, y = coord_to_point s loc in
-      let ent = [ (Primitives.FilledCircle ({x;y}, 3.0, col))] in
+      let ent = [ (Primitives.FilledCircle ({x;y}, 3.5, col))] in
       let name = match entity.name with
       | None -> []
-      | Some n -> [Primitives.String (
-        {x=x+5;y=y-5},
-        (Screen.font s),
-        n,
-        pmax)
-      ]
+      | Some n ->
+        let render_name = match entity.symbol with
+        | None -> false
+        | Some "🗼" -> true
+        | Some _ -> (
+          match entity.navigation_status with
+          | Some Nmea.Ais.Under_way_using_engine -> true
+          | _ -> false
+        ) in
+        if render_name then [
+          Primitives.String (
+            {x=x+5;y=y-5},
+            (Screen.font s),
+            n,
+            1)
+          ] else []
       in
       let rec render_tail (ax, ay) rem =
         match rem with
@@ -219,16 +237,13 @@ let tick map t s _ _ =
 let () =
   let reader_domain = Domain.spawn(fun _ -> reader ()) in
 
-  (* let pal = Palette.of_list (linear_palette @ [0x000000]) in *)
-  let boat_palette = Palette.to_list (Palette.generate_plasma_palette 8) in
-  let pal = Palette.of_list (
-    (List.rev (Palette.to_list (Palette.generate_mono_palette 16))) @ boat_palette @[0x00]) in
+  let pal = Palette.of_list linear_palette in
   let s = Screen.create ~scale:1 "Blah" (800, 480) pal in
 
-  let data = Geojson.of_file "liverpool_bay_map.geojson" in
-  let borders = List.filter_map (feature_to_primative ~filled:true (Viewport.wgs84_project viewport) s 8) (Geojson.features data) |> List.concat in
+  let data = Geojson.of_file "borders.geojson" in
+  let borders = List.filter_map (feature_to_primative ~filled:true (Viewport.wgs84_project viewport) s 4) (Geojson.features data) |> List.concat in
   let data = Geojson.of_file "liverpool_bay_wind.geojson" in
-  let windframs = List.filter_map (feature_to_primative ~filled:false (Viewport.wgs84_project viewport) s 8) (Geojson.features data) |> List.concat in
+  let windframs = List.filter_map (feature_to_primative ~filled:false (Viewport.wgs84_project viewport) s 0) (Geojson.features data) |> List.concat in
 
 
   Base.run (tick (borders @ windframs)) s;

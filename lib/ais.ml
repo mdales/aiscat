@@ -9,6 +9,7 @@ type entity_t = {
   heading: float option;
   altitude: int option;
   last_seen: float;
+  navigation_status: Nmea.Ais.navigation_status option;
 }
 
 
@@ -72,6 +73,7 @@ let position_message_to_entity existing (msg : Ais.position_report) =
     locations;
     speed = msg.speed_over_ground;
     heading = msg.course_over_ground;
+    navigation_status = Some msg.navigation_status;
   }
 
 let related_data_to_entity existing (msg : Ais.static_and_voyage_related_data) =
@@ -151,6 +153,7 @@ let process_ais ?(base_station_names=[]) (msgs : Sentence.vdm list) init_state =
             heading=None;
             altitude=None;
             last_seen=Unix.time ();
+            navigation_status=None;
           } in
           true, record, (ais.mmsi, record) :: init_state
         )

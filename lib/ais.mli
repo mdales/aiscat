@@ -8,6 +8,7 @@ type entity_t = {
   heading: float option;
   altitude: int option;
   last_seen: float;
+  navigation_status: Nmea.Ais.navigation_status option;
 }
 
 val ship_type_to_emoji: Nmea.Ais.ship_and_cargo_classification -> string
