@@ -79,6 +79,7 @@ let blue = 5
 let linear_palette =
     List.map (fun (_, x) -> x ) preview_palette
 
+
 let viewports = [
   Viewport.v (-3.6, 53.26) (-2.93, 53.58); (* main overview *)
   Viewport.v (-3.08, 53.37) (-2.96, 53.47); (* mersey *)
@@ -90,7 +91,7 @@ let viewport = List.nth viewports !viewport_index
 
 let point_to_primative project s col (coord : Feature.coord) =
     let x, y = project s (coord.longitude, coord.latitude) in
-    Some [Primitives.FilledCircle ({x;y}, 1.0, col)]
+    Some [Primitives.FilledCircle ({x;y}, 1.5, col)]
 
 let linestring_to_primative project s col (coordlist : Feature.coord list) =
     match coordlist with
@@ -135,15 +136,7 @@ let multipolygon_to_primative ~filled project s col (coordlistlistlist : Feature
     | [] -> None
     | xs -> Some xs
 
-let feature_to_primative ?(filled=false) project s acol feat =
-    let col = match Feature.property feat "class" with
-    | None -> acol
-    | Some p -> (
-        match p with
-        | String s -> List.assoc s indexed_palette_lookup
-        | _ -> acol
-    )
-    in
+let feature_to_primative ?(filled=false) project s col feat =
     match Feature.geometry feat with
     | Feature.Point c -> point_to_primative project s col c
     | Feature.LineString cl -> linestring_to_primative project s col cl
@@ -190,14 +183,16 @@ let bold_text s xo yo forecol backcol text =
     (xo + x_margin), xo + x_margin - 1
   in
 
+  [
+  Primitives.Line ({x=x-1; y=y+22}, {x=x+1+text_width; y=y+22}, yellow);
+  Primitives.Line ({x=xa; y=y+22}, {x=xo; y=yo}, yellow);
+  ] @
   (List.init 3 (fun xoff ->
     List.init 3 (fun yoff ->
       Primitives.String ({x=x+xoff;y=y+yoff}, font, text, backcol)
     )
   ) |> List.concat) @ [
     Primitives.String ({x=x+1;y=y+1}, font, text, forecol);
-    Primitives.Line ({x=x-1; y=y+22}, {x=x+1+text_width; y=y+22}, forecol);
-    Primitives.Line ({x=xa; y=y+22}, {x=xo; y=yo}, forecol);
   ]
 
 let draw_boat heading xo yo col =
@@ -225,6 +220,11 @@ let tick map t s _ i =
   let fb = Framebuffer.init (Screen.dimensions s) (fun _ _ -> blue) in
 
   Framebuffer.render fb map;
+  (* let fb = Framebuffer.mapi (fun x y fb ->
+    match ((Int.rem (x + y) 2)) with
+    | 0 -> Option.get (Framebuffer.pixel_read x y fb)
+    | _ -> white
+  ) fb in *)
 
   let state = Atomic.get shared_state in
   let primatives = List.concat_map (fun (entity: Aisreader.Ais.entity_t) ->
@@ -267,18 +267,23 @@ let tick map t s _ i =
 
 
 let () =
-  let reader_domain = Domain.spawn(fun _ -> reader ()) in
+  match Font.of_file "/Users/michael/Downloads/spleen-2.3.0/spleen-12x24.psfu" with
+  | Error (reason) -> Printf.printf "Failed to read: %s" reason
+  | Ok font -> (
 
-  let pal = Palette.of_list linear_palette in
-  let s = Screen.create ~scale:1 "Blah" (800, 480) pal in
+    let reader_domain = Domain.spawn(fun _ -> reader ()) in
 
-  let data = Geojson.of_file "borders.geojson" in
-  let borders = List.filter_map (feature_to_primative ~filled:true (Viewport.wgs84_project viewport) s green) (Geojson.features data) |> List.concat in
-  let data = Geojson.of_file "liverpool_bay_wind.geojson" in
-  let windframs = List.filter_map (feature_to_primative ~filled:false (Viewport.wgs84_project viewport) s white) (Geojson.features data) |>
-    List.concat |> List.filter (fun p -> match p with Primitives.FilledCircle _ -> true | _ -> false) in
+    let pal = Palette.of_list linear_palette in
+    let s = Screen.create ~font ~scale:1 "Blah" (800, 480) pal in
+
+    let data = Geojson.of_file "borders.geojson" in
+    let borders = List.filter_map (feature_to_primative ~filled:true (Viewport.wgs84_project viewport) s white) (Geojson.features data) |> List.concat in
+    let data = Geojson.of_file "liverpool_bay_wind.geojson" in
+    let windframs = List.filter_map (feature_to_primative ~filled:false (Viewport.wgs84_project viewport) s white) (Geojson.features data) |>
+      List.concat |> List.filter (fun p -> match p with Primitives.FilledCircle _ -> true | _ -> false) in
 
 
-  Base.run (tick (borders @ windframs)) s;
+    Base.run (tick (borders @ windframs)) s;
 
-  Domain.join reader_domain
+    Domain.join reader_domain
+  )
