@@ -51,20 +51,6 @@ let reader _ =
 
 (* ----- *)
 
-let raw_palette : (string * int) list = [
-  "sea",         0x4B8BBE;
-  "land",        0xDAF7A6;
-  "farmland",    0xA2D73C;
-  "scrub",       0xF9AA33;
-  "green",       0xA2D73C;
-  "wood",        0x1A6A5E;
-  "residential", 0x7A9A9F;
-  "industrial",  0x7A9A9F;
-  "mud",         0x5F9EA0;
-  "sand",        0xEAE6C8;
-  "water",       0x4B8BBE;
-]
-
 let preview_palette : (string * int) list = [
     ("black",  0x000000);
     ("white",  0xFFFFFF);
@@ -91,10 +77,7 @@ let green = 4
 let blue = 5
 
 let linear_palette =
-    List.map (fun (_, x) -> x ) inky_palette
-
-let indexed_palette_lookup =
-    List.mapi (fun i (x, _) -> (x, i)) raw_palette
+    List.map (fun (_, x) -> x ) preview_palette
 
 let viewports = [
   Viewport.v (-3.6, 53.26) (-2.93, 53.58); (* main overview *)
@@ -192,19 +175,29 @@ let ship_type_to_col symbol =
 
 let hack_fb = Framebuffer.init (1, 1) (fun _ _ -> 0)
 
-let bold_text s x y forecol backcol text =
+let bold_text s xo yo forecol backcol text =
+
+  let y = yo - 10 in
+  let x_margin = 10 in
+
   let font = Screen.font s in
   let screen_width, _ = Screen.dimensions s in
   let text_width = Framebuffer.draw_string 10 10 font text 0 hack_fb in
 
-  let x = if (x + text_width) > screen_width then (x - (text_width + 10)) else x in
+  let x, xa = if (xo + x_margin + text_width) > screen_width then
+    (xo - (text_width + x_margin)), xo - x_margin + 1
+  else
+    (xo + x_margin), xo + x_margin - 1
+  in
 
   (List.init 3 (fun xoff ->
     List.init 3 (fun yoff ->
       Primitives.String ({x=x+xoff;y=y+yoff}, font, text, backcol)
     )
   ) |> List.concat) @ [
-    Primitives.String ({x=x+1;y=y+1}, font, text, forecol)
+    Primitives.String ({x=x+1;y=y+1}, font, text, forecol);
+    Primitives.Line ({x=x-1; y=y+22}, {x=x+1+text_width; y=y+22}, forecol);
+    Primitives.Line ({x=xa; y=y+22}, {x=xo; y=yo}, forecol);
   ]
 
 let draw_boat heading xo yo col =
@@ -227,7 +220,8 @@ let draw_boat heading xo yo col =
     Primitives.FilledPolygon (offset_triangle, col)
   )
 
-let tick map t s _ _ =
+let tick map t s _ i =
+
   let fb = Framebuffer.init (Screen.dimensions s) (fun _ _ -> blue) in
 
   Framebuffer.render fb map;
@@ -252,7 +246,7 @@ let tick map t s _ _ =
           | _ -> false
         ) in
         if render_name then
-          bold_text s (x+5) (y+5) 1 0 n
+          bold_text s x y 1 0 n
           else []
       in
       let rec render_tail (ax, ay) rem =
